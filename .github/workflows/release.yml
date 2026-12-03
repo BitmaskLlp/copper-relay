@@ -1,0 +1,76 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Verify tag and extract release notes
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          metadata = subprocess.check_output(
+              ["cargo", "+stable", "metadata", "--no-deps", "--format-version", "1"]
+          )
+          version = json.loads(metadata)["packages"][0]["version"]
+          if os.environ["GITHUB_REF_NAME"] != f"v{version}":
+              raise SystemExit(f"The release tag must match the Cargo version v{version}.")
+          changelog = Path("CHANGELOG.md").read_text()
+          match = re.search(rf"^## {re.escape(version)}\s*\n(.*?)(?=^## |\Z)", changelog, re.M | re.S)
+          if match is None:
+              raise SystemExit(f"Add a changelog section for {version}.")
+          Path("release-notes.md").write_text(match[1].strip() + "\n")
+          PY
+      - name: Test and build the binary
+        run: |
+          cargo +stable test --locked
+          cargo +stable build --locked --release
+      - name: Package Linux x86-64 binary
+        run: |
+          name="copper-relay-${GITHUB_REF_NAME}-linux-x86_64"
+          mkdir dist
+          cp target/release/copper-relay LICENSE dist/
+          tar -czf "$name.tar.gz" -C dist copper-relay LICENSE
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-files
+          path: |
+            copper-relay-*.tar.gz*
+            release-notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: linux
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-files
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" copper-relay-*.tar.gz* \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "CopperRelay $GITHUB_REF_NAME" \
+            --notes-file release-notes.md

@@ -1,0 +1,4 @@
+/target/
+/srh-config/
+/.env
+/.env.*

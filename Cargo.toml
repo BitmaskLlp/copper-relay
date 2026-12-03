@@ -1,0 +1,27 @@
+[package]
+name = "copper-relay"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "A self-hosted HTTP gateway and connection pool for Redis"
+repository = "https://github.com/BitmaskLlp/copper-relay"
+readme = "README.md"
+keywords = ["redis", "proxy", "rest", "upstash", "serverless"]
+categories = ["database", "network-programming"]
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+bb8 = "0.9"
+form_urlencoded = "1"
+http-body-util = "0.1"
+percent-encoding = "2"
+redis = { version = "1", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-webpki-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,12 @@
+{
+  "example_token": {
+    "srh_id": "local-db0",
+    "connection_string": "redis://127.0.0.1:6379/0",
+    "max_connections": 3
+  },
+  "another_example_token": {
+    "srh_id": "local-db1",
+    "connection_string": "redis://127.0.0.1:6379/1",
+    "max_connections": 2
+  }
+}
