@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import selectors
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -21,19 +22,26 @@ IMAGE = os.environ.get("SRH_TEST_REDIS_IMAGE", "docker.io/library/redis:7.4")
 PASSWORD = "integration-test-password"
 
 
-def wait_for_redis(runtime, container):
+def reserve_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait_for_redis(host, port):
     deadline = time.monotonic() + 15
+    auth = f"*2\r\n$4\r\nAUTH\r\n${len(PASSWORD)}\r\n{PASSWORD}\r\n".encode()
     while time.monotonic() < deadline:
-        result = subprocess.run(
-            [runtime, "exec", "--env", f"REDISCLI_AUTH={PASSWORD}", container, "redis-cli", "PING"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if result.returncode == 0 and result.stdout.strip() == "PONG":
-            return
+        try:
+            with socket.create_connection((host, port), timeout=1) as sock:
+                sock.settimeout(1)
+                sock.sendall(auth)
+                if sock.makefile("rb").readline() == b"+OK\r\n":
+                    return
+        except OSError:
+            pass
         time.sleep(0.2)
-    raise RuntimeError(f"Redis failed to become ready in {container}")
+    raise RuntimeError(f"Redis failed to become ready on {host}:{port}")
 
 
 @contextmanager
@@ -83,10 +91,12 @@ class RedisContainerTests(unittest.TestCase):
             raise RuntimeError("Run cargo build --locked before starting the integration suite")
 
         cls.container = f"srh-integration-{uuid4().hex[:12]}"
+        # Pin a specific host port so Docker keeps the same mapping across stop/start.
+        cls.redis_port = reserve_port()
         subprocess.run(
             [
                 cls.runtime, "run", "--detach", "--name", cls.container,
-                "--publish", "127.0.0.1::6379", IMAGE,
+                "--publish", f"127.0.0.1:{cls.redis_port}:6379", IMAGE,
                 "redis-server", "--save", "", "--appendonly", "no",
                 "--requirepass", PASSWORD,
             ],
@@ -99,11 +109,8 @@ class RedisContainerTests(unittest.TestCase):
             check=True,
             stdout=subprocess.DEVNULL,
         )
-        wait_for_redis(cls.runtime, cls.container)
-        address = subprocess.check_output(
-            [cls.runtime, "port", cls.container, "6379/tcp"], text=True
-        ).splitlines()[0]
-        cls.redis_url = f"redis://:{PASSWORD}@{address}"
+        wait_for_redis("127.0.0.1", cls.redis_port)
+        cls.redis_url = f"redis://:{PASSWORD}@127.0.0.1:{cls.redis_port}"
         cls.http_port = stack.enter_context(
             run_proxy(
                 binary,
@@ -283,7 +290,7 @@ class RedisContainerTests(unittest.TestCase):
             self.assertEqual(self.request("/pipeline", []), (200, []))
         finally:
             subprocess.run([self.runtime, "start", self.container], check=True, stdout=subprocess.DEVNULL)
-            wait_for_redis(self.runtime, self.container)
+            wait_for_redis("127.0.0.1", self.redis_port)
         self.assertEqual(self.request(command=["PING"]), (200, {"result": "PONG"}))
 
 
